@@ -19,6 +19,16 @@ if (!TOKEN) {
   );
 }
 
+const EQUIP_TOKEN = process.env.EQUIP_MCP_TOKEN;
+const EQUIP_BASE = process.env.EQUIP_API_BASE || "http://192.168.0.210:3003";
+
+if (!EQUIP_TOKEN) {
+  console.error(
+    "[vanam-erp-mcp] 경고: EQUIP_MCP_TOKEN 환경변수가 설정되지 않았습니다. " +
+      "장비앱 내부 API 인증이 실패할 수 있습니다."
+  );
+}
+
 // ──────────────────────────────────────────────────────────────
 // 공용 호출 헬퍼: 재고앱 내부 API 호출
 //   - 실패해도 throw 하지 않고 { error, detail } 객체를 반환한다.
@@ -46,6 +56,31 @@ async function callInternalApi(path) {
     return await res.json();
   } catch (err) {
     // 네트워크 오류 / 타임아웃 등
+    return { error: "network", detail: String(err?.message || err) };
+  }
+}
+
+// 공용 호출 헬퍼: 장비앱 내부 API 호출 (callInternalApi와 동일, BASE/TOKEN만 장비용)
+async function callEquipApi(path) {
+  try {
+    const res = await fetch(`${EQUIP_BASE}${path}`, {
+      headers: {
+        Authorization: `Bearer ${EQUIP_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      let detail;
+      try {
+        detail = await res.text();
+      } catch {
+        detail = "(본문을 읽을 수 없음)";
+      }
+      return { error: res.status, detail };
+    }
+    return await res.json();
+  } catch (err) {
     return { error: "network", detail: String(err?.message || err) };
   }
 }
@@ -189,6 +224,32 @@ const TOOLS = [
     description:
       "재고 출고/불출 시 사용하는 사유 목록을 조회한다. 인자가 필요 없다. 사용자가 출고/불출 사유를 말하면 이 목록에서 맞는 사유의 id를 찾아라(처리에는 사유 이름이 아니라 사유 id가 필요하다). 각 사유의 id와 name을 반환한다.",
     inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "list_equipment",
+    description:
+      "회사 장비(설비) 목록을 조회한다. 인자가 필요 없다. 예: '장비 뭐 있어?', '설비 목록'. 각 장비의 id, 이름(name), 분류(category), 벤트/클리닝 대상 여부, 점검 주기를 반환한다. 특정 장비의 이력을 보려면 이 도구로 이름을 확인한 뒤 list_equipment_logs를 호출하라.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "get_equipment_status",
+    description:
+      "전체 장비의 점검(PM) 현황을 조회한다. 인자가 필요 없다. 예: '벤트 점검 필요한 장비 있어?', '미해결 수리 몇 건?', '장비 상태 알려줘'. 각 장비의 벤트/클리닝 점검 상태(정상/점검 임박/점검 필요), 마지막 벤트·클리닝 날짜, 미해결 수리 건수·내용을 반환한다. 전체 요약(미해결 수리 총합, 점검 이슈 장비 수)도 포함된다.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "list_equipment_logs",
+    description:
+      "장비 이력을 조회한다. 수리(repair)·벤트(vent)·클리닝(cleaning) 기록이다. 예: 'CH1 Sputter 최근 이력', '진행중인 수리 목록'. 장비 이름(equipment)으로 필터하면 서버가 자동으로 해당 장비를 찾는다. 이벤트 종류(eventType: repair/vent/cleaning)와 상태(status: 처리중/완료)로도 필터 가능. 각 이력의 장비명, 종류, 상태, 발생일, 작업자, 증상/내용, 교체부품 등을 반환한다.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        equipment: { type: "string", description: "장비 이름(일부). 예: 'CH1', 'ALD'. 생략 가능(전체)." },
+        eventType: { type: "string", description: "이벤트 종류: 'repair'/'vent'/'cleaning'. 생략 가능." },
+        status: { type: "string", description: "상태: '처리중' 또는 '완료'. 생략 가능." },
+      },
+      required: [],
+    },
   },
 ];
 
@@ -532,6 +593,63 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return textResult(
         `출고/불출 사유 목록 (총 ${reasons.length}개):\n` + lines.join("\n")
       );
+    }
+
+    if (name === "list_equipment") {
+      const data = await callEquipApi("/api/internal/equipment");
+      if (data && data.error !== undefined) {
+        return textResult(`장비 목록 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
+      }
+      const equipments = Array.isArray(data) ? data : [];
+      if (equipments.length === 0) return textResult("등록된 장비 없음");
+      const lines = equipments.map(
+        (eq) => `id=${eq.id}, name=${eq.name}, category=${eq.category ?? "-"}, 벤트대상=${eq.isVentTarget ? "Y" : "N"}, 클리닝대상=${eq.isCleaningTarget ? "Y" : "N"}`
+      );
+      return textResult(`장비 목록 (총 ${equipments.length}대):\n` + lines.join("\n"));
+    }
+
+    if (name === "get_equipment_status") {
+      const data = await callEquipApi("/api/internal/equipment-status");
+      if (data && data.error !== undefined) {
+        return textResult(`장비 현황 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
+      }
+      const equipments = Array.isArray(data?.equipments) ? data.equipments : [];
+      if (equipments.length === 0) return textResult("장비 현황 데이터 없음");
+      const lines = equipments.map((eq) => {
+        const parts = [`${eq.name}`];
+        if (eq.ventStatusLabel) parts.push(`벤트:${eq.ventStatusLabel}(최근 ${eq.lastVentDate ?? "없음"})`);
+        if (eq.cleaningStatusLabel) parts.push(`클리닝:${eq.cleaningStatusLabel}(최근 ${eq.lastCleaningDate ?? "없음"})`);
+        if (eq.unresolvedRepairCount > 0) parts.push(`미해결수리 ${eq.unresolvedRepairCount}건`);
+        return "- " + parts.join(", ");
+      });
+      return textResult(
+        `장비 점검 현황 (총 ${equipments.length}대, 미해결 수리 ${data.totalUnresolved ?? 0}건, 점검 이슈 ${data.pmIssueCount ?? 0}대):\n` + lines.join("\n")
+      );
+    }
+
+    if (name === "list_equipment_logs") {
+      const params = new URLSearchParams();
+      if (typeof args?.equipment === "string" && args.equipment.trim() !== "") params.set("equipment", args.equipment.trim());
+      if (typeof args?.eventType === "string" && args.eventType.trim() !== "") params.set("eventType", args.eventType.trim());
+      if (typeof args?.status === "string" && args.status.trim() !== "") params.set("status", args.status.trim());
+      const qs = params.toString();
+      const data = await callEquipApi(`/api/internal/equipment-logs${qs ? "?" + qs : ""}`);
+      if (data && data.error !== undefined) {
+        return textResult(`장비 이력 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
+      }
+      const logs = Array.isArray(data) ? data : [];
+      if (logs.length === 0) return textResult("조회된 이력 없음");
+      const typeLabel = { repair: "수리", vent: "벤트", cleaning: "클리닝" };
+      const lines = logs.map((l) => {
+        const date = (l.occurredAt ?? "").slice(0, 10);
+        const t = typeLabel[l.eventType] ?? l.eventType;
+        const bits = [`[${date}] ${l.equipmentName ?? "-"} ${t} (${l.status})`];
+        if (l.operator) bits.push(`작업자:${l.operator}`);
+        if (l.symptom) bits.push(`증상:${l.symptom}`);
+        if (l.replacedParts) bits.push(`교체:${l.replacedParts}`);
+        return "- " + bits.join(", ");
+      });
+      return textResult(`장비 이력 (총 ${logs.length}건):\n` + lines.join("\n"));
     }
 
     return textResult(`알 수 없는 도구: ${name}`);
