@@ -29,16 +29,6 @@ if (!EQUIP_TOKEN) {
   );
 }
 
-const HR_TOKEN = process.env.HR_MCP_TOKEN;
-const HR_BASE = process.env.HR_API_BASE || "http://192.168.0.210:3998";
-
-if (!HR_TOKEN) {
-  console.error(
-    "[vanam-erp-mcp] 경고: HR_MCP_TOKEN 환경변수가 설정되지 않았습니다. " +
-      "HR앱 내부 API 인증이 실패할 수 있습니다."
-  );
-}
-
 // ──────────────────────────────────────────────────────────────
 // 공용 호출 헬퍼: 재고앱 내부 API 호출
 //   - 실패해도 throw 하지 않고 { error, detail } 객체를 반환한다.
@@ -76,31 +66,6 @@ async function callEquipApi(path) {
     const res = await fetch(`${EQUIP_BASE}${path}`, {
       headers: {
         Authorization: `Bearer ${EQUIP_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) {
-      let detail;
-      try {
-        detail = await res.text();
-      } catch {
-        detail = "(본문을 읽을 수 없음)";
-      }
-      return { error: res.status, detail };
-    }
-    return await res.json();
-  } catch (err) {
-    return { error: "network", detail: String(err?.message || err) };
-  }
-}
-
-// 공용 호출 헬퍼: HR앱 내부 API 호출 (callEquipApi와 동일, BASE/TOKEN만 HR용)
-async function callHrApi(path) {
-  try {
-    const res = await fetch(`${HR_BASE}${path}`, {
-      headers: {
-        Authorization: `Bearer ${HR_TOKEN}`,
         "Content-Type": "application/json",
       },
       signal: AbortSignal.timeout(15000),
@@ -285,30 +250,6 @@ const TOOLS = [
       },
       required: [],
     },
-  },
-  {
-    name: "list_employees",
-    description:
-      "근태(HR) 시스템에 등록된 직원을 이름이나 사번으로 검색한다. (재고 거래 담당자가 아니라 인사/근태 대상 직원이다.) 인자 search를 생략하면 활성 직원 전체를 반환한다. 각 직원의 id, 사번(employeeNo), 이름(name), 부서(departmentName), 직급(positionName)을 반환한다.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        search: { type: "string", description: "직원 이름 또는 사번의 일부. 생략 가능(전체)." },
-      },
-      required: [],
-    },
-  },
-  {
-    name: "list_attendance_categories",
-    description:
-      "근태 항목(휴가·외근·병가 등 근태 신청 종류) 목록을 조회한다. 인자가 필요 없다. 예: '근태 항목 뭐 있어?', '휴가 종류 알려줘'. 각 항목의 id, 코드(code), 이름(name), 유형(type), 승인필요 여부를 반환한다.",
-    inputSchema: { type: "object", properties: {}, required: [] },
-  },
-  {
-    name: "list_external_work",
-    description:
-      "전사 외근(EXTERNAL_WORK) 신청 목록을 조회한다. 인자가 필요 없다. 예: '외근 신청 현황', '외근 누가 신청했어?'. 최근 신청부터 반환하며 각 건의 신청자(employeeName), 부서(departmentName), 외근 기간(startDate~endDate), 상태(status)를 포함한다.",
-    inputSchema: { type: "object", properties: {}, required: [] },
   },
 ];
 
@@ -709,56 +650,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return "- " + bits.join(", ");
       });
       return textResult(`장비 이력 (총 ${logs.length}건):\n` + lines.join("\n"));
-    }
-
-    if (name === "list_employees") {
-      const search = typeof args?.search === "string" ? args.search.trim() : "";
-      const qs = search ? `?search=${encodeURIComponent(search)}` : "";
-      const data = await callHrApi(`/api/internal/employees${qs}`);
-      if (data && data.error !== undefined) {
-        return textResult(`직원 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
-      }
-      const employees = Array.isArray(data) ? data : [];
-      if (employees.length === 0) {
-        return textResult(search ? `직원 검색 결과 없음 (검색어: "${search}")` : "등록된 직원 없음");
-      }
-      const lines = employees.map(
-        (e) => `id=${e.id}, 사번=${e.employeeNo}, 이름=${e.name}, 부서=${e.departmentName ?? "-"}, 직급=${e.positionName ?? "-"}`
-      );
-      return textResult(`직원 목록 (총 ${employees.length}명):\n` + lines.join("\n"));
-    }
-
-    if (name === "list_attendance_categories") {
-      const data = await callHrApi("/api/internal/categories");
-      if (data && data.error !== undefined) {
-        return textResult(`근태 항목 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
-      }
-      const cats = Array.isArray(data) ? data : [];
-      if (cats.length === 0) return textResult("등록된 근태 항목 없음");
-      const lines = cats.map(
-        (c) => `id=${c.id}, code=${c.code}, name=${c.name}, type=${c.type}, 승인필요=${c.requireApproval ? "Y" : "N"}`
-      );
-      return textResult(`근태 항목 (총 ${cats.length}개):\n` + lines.join("\n"));
-    }
-
-    if (name === "list_external_work") {
-      const data = await callHrApi("/api/internal/external-work");
-      if (data && data.error !== undefined) {
-        return textResult(`외근 목록 조회 중 오류 (error=${data.error}). 상세: ${data.detail}`);
-      }
-      const rows = Array.isArray(data) ? data : [];
-      if (rows.length === 0) return textResult("외근 신청 없음");
-      // 임시 안전 상한(작은 모델 과부하 방지) — '오늘 외근자' 날짜 필터를 붙이는 후속 작업에서 대체 예정
-      const LIMIT = 50;
-      const shown = rows.slice(0, LIMIT);
-      const lines = shown.map((r) => {
-        const period = r.startDate === r.endDate ? r.startDate : `${r.startDate}~${r.endDate}`;
-        return `- [${period}] ${r.employeeName ?? "-"} (${r.departmentName ?? "-"}) ${r.status}`;
-      });
-      const header = rows.length > LIMIT
-        ? `외근 신청 (총 ${rows.length}건 중 최근 ${LIMIT}건):`
-        : `외근 신청 (총 ${rows.length}건):`;
-      return textResult(header + "\n" + lines.join("\n"));
     }
 
     return textResult(`알 수 없는 도구: ${name}`);
