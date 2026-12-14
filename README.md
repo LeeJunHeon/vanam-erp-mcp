@@ -37,7 +37,11 @@ npm install
 | 변수 | 설명 |
 | --- | --- |
 | `MCP_API_TOKEN` | 재고앱 내부 API 인증용 머신 토큰. **재고앱 `.env`의 `MCP_API_TOKEN`과 같은 값**이어야 합니다. |
-| `INVENTORY_API_BASE` | 재고앱 내부 API 베이스 URL. 기본값 `http://192.168.0.210:3000` (NAS 내부 IP) |
+| `INVENTORY_API_BASE` | 재고앱 API 베이스 URL. 기본값 `http://192.168.0.210:8080/inventory` (Caddy 경유) |
+| `EQUIP_MCP_TOKEN` | 장비앱 내부 API 인증용 머신 토큰. **장비앱 `.env`의 `EQUIP_MCP_TOKEN`과 같은 값**이어야 합니다. |
+| `EQUIP_API_BASE` | 장비앱 API 베이스 URL. 기본값 `http://192.168.0.210:8080/equipment` (Caddy 경유) |
+
+> NAS 앱 직접 포트(3000·3003)는 닫혀 있으므로 Caddy(8080) 경유 주소를 씁니다. 경로에 앱 basePath(`/inventory`, `/equipment`)가 포함되어야 합니다.
 
 > `MCP_API_TOKEN`은 절대 git에 커밋하지 마세요. (`.gitignore`에 `.env` 포함)
 
@@ -61,7 +65,9 @@ MCP 서버 설정에 다음과 같이 추가합니다 (예시):
       "args": ["/절대경로/vanam-erp-mcp/server.js"],
       "env": {
         "MCP_API_TOKEN": "<재고앱과 동일한 머신 토큰>",
-        "INVENTORY_API_BASE": "http://192.168.0.210:3000"
+        "INVENTORY_API_BASE": "http://192.168.0.210:8080/inventory",
+        "EQUIP_MCP_TOKEN": "<장비앱과 동일한 머신 토큰>",
+        "EQUIP_API_BASE": "http://192.168.0.210:8080/equipment"
       }
     }
   }

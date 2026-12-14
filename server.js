@@ -9,7 +9,7 @@ import {
 // 환경변수
 // ──────────────────────────────────────────────────────────────
 const TOKEN = process.env.MCP_API_TOKEN;
-const BASE = process.env.INVENTORY_API_BASE || "http://192.168.0.210:3000";
+const BASE = process.env.INVENTORY_API_BASE || "http://192.168.0.210:8080/inventory";
 
 if (!TOKEN) {
   // 토큰이 없어도 서버는 뜨게 하되, 경고는 남긴다.
@@ -20,7 +20,7 @@ if (!TOKEN) {
 }
 
 const EQUIP_TOKEN = process.env.EQUIP_MCP_TOKEN;
-const EQUIP_BASE = process.env.EQUIP_API_BASE || "http://192.168.0.210:3003";
+const EQUIP_BASE = process.env.EQUIP_API_BASE || "http://192.168.0.210:8080/equipment";
 
 if (!EQUIP_TOKEN) {
   console.error(
